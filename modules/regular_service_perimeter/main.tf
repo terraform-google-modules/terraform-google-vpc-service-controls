@@ -15,7 +15,11 @@
  */
 
 locals {
-  dry_run = (length(var.restricted_services_dry_run) > 0 || length(var.resources_dry_run) > 0 || length(var.access_levels_dry_run) > 0 || length(var.egress_policies_dry_run) > 0 || length(var.ingress_policies_dry_run) > 0 || !contains(var.vpc_accessible_services_dry_run, "*"))
+  # The enforced configuration is only rendered when something is supplied for it.
+  # The API does not store an empty `status`, so always rendering it produces a
+  # permanent `+ status {}` diff on dry-run-only perimeters.
+  enforced = (length(var.restricted_services) > 0 || length(var.resources) > 0 || length(var.access_levels) > 0 || length(var.egress_policies) > 0 || length(var.ingress_policies) > 0 || length(var.egress_policies_map) > 0 || length(var.ingress_policies_map) > 0 || !contains(var.vpc_accessible_services, "*"))
+  dry_run  = (length(var.restricted_services_dry_run) > 0 || length(var.resources_dry_run) > 0 || length(var.access_levels_dry_run) > 0 || length(var.egress_policies_dry_run) > 0 || length(var.ingress_policies_dry_run) > 0 || !contains(var.vpc_accessible_services_dry_run, "*"))
 }
 
 resource "google_access_context_manager_service_perimeter" "regular_service_perimeter" {
@@ -26,20 +30,23 @@ resource "google_access_context_manager_service_perimeter" "regular_service_peri
   title          = var.perimeter_name
   description    = var.description
 
-  status {
-    restricted_services = var.restricted_services
-    access_levels = formatlist(
-      "accessPolicies/${var.policy}/accessLevels/%s",
-      var.access_levels
-    )
+  dynamic "status" {
+    for_each = local.enforced ? ["enforced"] : []
+    content {
+      restricted_services = var.restricted_services
+      access_levels = formatlist(
+        "accessPolicies/${var.policy}/accessLevels/%s",
+        var.access_levels
+      )
 
 
 
-    dynamic "vpc_accessible_services" {
-      for_each = contains(var.vpc_accessible_services, "*") ? [] : [var.vpc_accessible_services]
-      content {
-        enable_restriction = true
-        allowed_services   = vpc_accessible_services.value
+      dynamic "vpc_accessible_services" {
+        for_each = contains(var.vpc_accessible_services, "*") ? [] : [var.vpc_accessible_services]
+        content {
+          enable_restriction = true
+          allowed_services   = vpc_accessible_services.value
+        }
       }
     }
   }
